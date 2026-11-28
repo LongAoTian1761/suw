@@ -1,5 +1,6 @@
 # 依赖与本地配置
 node_modules/
+__pycache__/
 .env.local
 .env
 

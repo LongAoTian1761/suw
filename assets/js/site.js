@@ -61,15 +61,25 @@
     });
   }
 
+  function safeMarkdownUrl(value) {
+    var decoded = value.replace(/&#(?:x([0-9a-f]+)|(\d+));?/gi, function (_, hex, decimal) {
+      var code = parseInt(hex || decimal, hex ? 16 : 10);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    }).replace(/&colon;/gi, ":").replace(/&(?:tab|newline);/gi, "").replace(/[\u0000-\u0020\u007f]/g, "");
+    return !/^[a-z][a-z0-9+.-]*:/i.test(decoded) || /^https?:/i.test(decoded);
+  }
+
   function inline(text) {
     return text
       .replace(/`([^`]+)`/g, function (_, c) {
         return "<code>" + c + "</code>";
       })
       .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function (_, alt, src) {
+        if (!safeMarkdownUrl(src)) return alt;
         return '<img src="' + src + '" alt="' + alt + '" loading="lazy">';
       })
       .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_, label, href) {
+        if (!safeMarkdownUrl(href)) return label;
         return '<a href="' + href + '">' + label + "</a>";
       })
       .replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>")
@@ -1145,6 +1155,29 @@
           }
         });
         renderAll(payload);
+      }).then(function () {
+        /* Fetch only visible cards; late translations never replace the original
+           card, its PDF preview, or the reader's current interaction state. */
+        var answers = payload.answers.filter(function (a) {
+          return document.getElementById(a.id) && !(a.attachments || []).some(isPdfFile);
+        });
+        return backend.fetchTranslations(answers).then(function (translations) {
+          translations.forEach(function (t) {
+            var a = answers.find(function (answer) { return answer.id === t.submission_id; });
+            var card = document.getElementById(a.id);
+            if (!card || card.querySelector("[data-answer-translated]")) return;
+            a.translation = t;
+            var template = document.createElement("template");
+            template.innerHTML = answerCard(a);
+            var original = card.querySelector("[data-answer-original]");
+            if (!original) return;
+            original.before(template.content.querySelector(".answer-translation__toolbar"));
+            original.after(template.content.querySelector("[data-answer-translated]"));
+          });
+          typeset();
+        }).catch(function (err) {
+          console.warn("[translations] 译文加载失败，已自动重试：", err.message);
+        });
       });
     });
   }

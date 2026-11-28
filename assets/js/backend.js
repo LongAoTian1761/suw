@@ -35,10 +35,37 @@
   var lastFetchOk = null;
 
   function BackendError(message, detail) {
+    logEvent("runtime", "exception");
     var e = new Error(message);
     e.name = "BackendError";
     e.detail = detail;
     return e;
+  }
+
+  function logEvent(action, code, status, duration) {
+    try {
+      if (window.SUWDiagnostics) window.SUWDiagnostics.record(action, code, status, duration);
+    } catch (_) { /* Diagnostics must never change the request outcome. */ }
+  }
+
+  async function trackedFetch(url, options) {
+    var method = (options && options.method) || "GET";
+    var action = url.indexOf("/storage/") >= 0 ? "upload"
+      : url.indexOf("answer_translations?") >= 0 ? "translations"
+      : url.indexOf("/rpc/my_submissions") >= 0 ? "my-submissions"
+      : url.indexOf("/rpc/delete_own_withdrawn_submission") >= 0 ? "delete"
+      : method === "POST" ? "submit"
+      : method === "PATCH" ? (options.body && JSON.parse(options.body).revision ? "edit" : "withdraw")
+      : "answers";
+    var start = Date.now();
+    try {
+      var res = await fetch(url, options);
+      logEvent(action, res.ok ? "ok" : "http", res.status, Date.now() - start);
+      return res;
+    } catch (err) {
+      logEvent(action, err.name === "TimeoutError" || err.name === "AbortError" ? "timeout" : "network", 0, Date.now() - start);
+      throw err;
+    }
   }
 
   /* ------------------------------------------------------- credentials */
@@ -159,7 +186,7 @@
       "-" +
       safeName(file.name);
 
-    return fetch(URL_BASE + "/storage/v1/object/" + BUCKET + "/" + encodeURI(path), {
+    return trackedFetch(URL_BASE + "/storage/v1/object/" + BUCKET + "/" + encodeURI(path), {
       method: "POST",
       headers: authHeaders({
         "content-type": mimeFor(file),
@@ -229,7 +256,7 @@
     return uploadAll(files, payload.exercise, onProgress)
       .then(function (uploaded) {
         row.attachments = uploaded;
-        return fetch(URL_BASE + "/rest/v1/" + TABLE, {
+        return trackedFetch(URL_BASE + "/rest/v1/" + TABLE, {
           method: "POST",
           headers: authHeaders({
             "content-type": "application/json",
@@ -269,10 +296,10 @@
           revision: Number(payload.revision || 1) + 1,
           updated_at: new Date().toISOString(),
         };
-        return fetch(URL_BASE + "/rest/v1/" + TABLE + "?id=eq." + encodeURIComponent(id), {
+        return trackedFetch(URL_BASE + "/rest/v1/" + TABLE + "?id=eq." + encodeURIComponent(id), {
           method: "PATCH",
           headers: authHeaders(
-            { "content-type": "application/json", prefer: "return=minimal" },
+            { "content-type": "application/json", prefer: "return=representation" },
             true,
           ),
           body: JSON.stringify(patch),
@@ -282,7 +309,12 @@
               throw BackendError("保存失败：" + describe(res, t), t);
             });
           }
-          return { id: id, status: patch.status, revision: patch.revision, attachments: patch.attachments };
+          return res.json().then(function (rows) {
+            if (!Array.isArray(rows) || rows.length !== 1 || rows[0].id !== id) {
+              throw BackendError("保存未生效：记录已删除或当前设备无权修改，请保留内容并刷新。");
+            }
+            return { id: id, status: rows[0].status, revision: rows[0].revision, attachments: rows[0].attachments };
+          });
         });
       })
       .catch(function (err) {
@@ -293,10 +325,10 @@
   /* 撤回 = status 改成 withdrawn；恢复 = 改回 verified。记录留在库里，
      老师仍然看得到，随时可以恢复或删除。 */
   function setStatus(id, status) {
-    return fetch(URL_BASE + "/rest/v1/" + TABLE + "?id=eq." + encodeURIComponent(id), {
+    return trackedFetch(URL_BASE + "/rest/v1/" + TABLE + "?id=eq." + encodeURIComponent(id), {
       method: "PATCH",
       headers: authHeaders(
-        { "content-type": "application/json", prefer: "return=minimal" },
+        { "content-type": "application/json", prefer: "return=representation" },
         true,
       ),
       body: JSON.stringify({ status: status, updated_at: new Date().toISOString() }),
@@ -309,7 +341,12 @@
           );
         });
       }
-      return { id: id, status: status };
+      return res.json().then(function (rows) {
+        if (!Array.isArray(rows) || rows.length !== 1 || rows[0].id !== id) {
+          throw BackendError("操作未生效：记录已删除或当前设备无权修改，请刷新。");
+        }
+        return { id: id, status: rows[0].status };
+      });
     });
   }
 
@@ -318,6 +355,25 @@
   var PUBLIC_COLS =
     "id,created_at,updated_at,exercise,author,title,body,tags,attachments,status,helpful,feedback,revision";
 
+  async function fetchPages(url, options) {
+    var rows = [];
+    for (var offset = 0; ; ) {
+      var res = await trackedFetch(url + "&limit=200&offset=" + offset, {
+        ...options,
+        headers: { ...options.headers, prefer: "count=exact" },
+      });
+      if (!res.ok) return res;
+      var page = await res.json();
+      if (!Array.isArray(page)) throw new Error("Invalid answer response");
+      rows = rows.concat(page);
+      offset += page.length;
+      var range = res.headers.get("content-range") || "";
+      var total = /\/(\d+)$/.exec(range);
+      if (!page.length || (total && offset >= Number(total[1])) || (!total && page.length < 200)) break;
+    }
+    return { ok: true, json: function () { return Promise.resolve(rows); } };
+  }
+
   function fetchApproved() {
     if (!supabaseReady) return Promise.resolve([]);
     var q =
@@ -325,8 +381,8 @@
       TABLE +
       "?select=" +
       PUBLIC_COLS +
-      "&status=in.(verified,peer,alternative)&order=created_at.desc&limit=500";
-    return fetch(URL_BASE + q, {
+      "&status=in.(verified,peer,alternative)&order=created_at.desc,id.desc";
+    return fetchPages(URL_BASE + q, {
       headers: authHeaders({ accept: "application/json" }),
       /* 没有超时的话，网络卡住时页面会一直停在「正在统计…」 */
       signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout
@@ -340,27 +396,44 @@
       .then(function (rows) {
         lastFetchOk = true;
         var answers = (rows || []).map(toAnswer);
-        if (!answers.length) return answers;
-        return fetch(URL_BASE + "/rest/v1/answer_translations?select=submission_id,source_revision,target_lang,body&limit=500", {
-          headers: authHeaders({ accept: "application/json" }),
-          signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout
-            ? AbortSignal.timeout(1500) : undefined,
-        }).then(function (result) {
-          return result.ok ? result.json() : [];
-        }).then(function (translations) {
-          var byId = new Map(translations.map(function (t) { return [t.submission_id, t]; }));
-          answers.forEach(function (a) {
-            var t = byId.get(a.id);
-            if (t && t.source_revision === a.revision) a.translation = t;
-          });
-          return answers;
-        }).catch(function () { return answers; });
+        return answers;
       })
       .catch(function (err) {
         lastFetchOk = false;
         if (window.console) console.warn("[backend] 读取云端答案失败：", err.message);
         return [];
       });
+  }
+
+  async function fetchTranslations(answers) {
+    if (!supabaseReady || !answers.length) return [];
+    var translations = [];
+    for (var offset = 0; offset < answers.length; offset += 40) {
+      var ids = answers.slice(offset, offset + 40).map(function (a) { return a.id; });
+      var url = URL_BASE + "/rest/v1/answer_translations?select=submission_id,source_revision,target_lang,body&order=submission_id.asc&submission_id=in." +
+        encodeURIComponent("(" + ids.join(",") + ")");
+      for (var attempt = 0; ; attempt++) {
+        try {
+          var result = await fetchPages(url, {
+            headers: authHeaders({ accept: "application/json" }),
+            signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout
+              ? AbortSignal.timeout(12000) : undefined,
+          });
+          if (!result.ok) throw new Error("HTTP " + result.status);
+          translations = translations.concat(await result.json());
+          break;
+        } catch (err) {
+          if (attempt >= 2) { logEvent("translations", "exhausted"); throw err; }
+          logEvent("translations", "retry");
+          await new Promise(function (resolve) { setTimeout(resolve, 1000 * (attempt + 1)); });
+        }
+      }
+    }
+    return translations.filter(function (t) {
+      return answers.some(function (a) {
+        return a.id === t.submission_id && a.revision === t.source_revision;
+      });
+    });
   }
 
   function toAnswer(r) {
@@ -386,7 +459,7 @@
      plus anything recoverable with a pasted recovery code. */
   function mySubmissions(token) {
     if (!supabaseReady) return Promise.resolve([]);
-    return fetch(URL_BASE + "/rest/v1/rpc/my_submissions", {
+    return trackedFetch(URL_BASE + "/rest/v1/rpc/my_submissions", {
       method: "POST",
       headers: authHeaders({ "content-type": "application/json", accept: "application/json" }),
       body: JSON.stringify({ p_token: token || deviceToken() }),
@@ -415,7 +488,7 @@
   }
 
   function deleteWithdrawn(id) {
-    return fetch(URL_BASE + "/rest/v1/rpc/delete_own_withdrawn_submission", {
+    return trackedFetch(URL_BASE + "/rest/v1/rpc/delete_own_withdrawn_submission", {
       method: "POST",
       headers: authHeaders({ "content-type": "application/json" }, true),
       body: JSON.stringify({ p_id: id }),
@@ -442,6 +515,7 @@
     deviceToken: deviceToken,
     adoptToken: adoptToken,
     fetchApproved: fetchApproved,
+    fetchTranslations: fetchTranslations,
     mySubmissions: mySubmissions,
     submitSupabase: submitSupabase,
     updateSubmission: updateSubmission,

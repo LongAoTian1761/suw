@@ -147,12 +147,14 @@ window.SITE_CONFIG = ${JSON.stringify({
     repo: site.repo,
     submission: site.submission,
     stats: site.stats || {},
+    diagnostics: site.diagnostics || { cloud: false },
   })};
 window.SEARCH_INDEX = /*SEARCH_INDEX_TOKEN*/[];
 </script>
 ${inline}
-<script src="${rootPrefix}/assets/js/backend.js?v=20261118-delete"></script>
-<script src="${rootPrefix}/assets/js/site.js?v=20261121-problems"></script>
+<script src="${rootPrefix}/assets/js/diagnostics.js?v=20261128"></script>
+<script src="${rootPrefix}/assets/js/backend.js?v=20261128"></script>
+<script src="${rootPrefix}/assets/js/site.js?v=20261128-diagnostics"></script>
 </body>
 </html>
 `;
@@ -690,8 +692,8 @@ fs.writeFileSync(
   const p = path.join(root, "admin.html");
   let html = fs.readFileSync(p, "utf8");
   html = html.replace(
-    '<script src="./assets/js/site.js?v=20261121-problems"></script>',
-    '<script src="./assets/js/site.js?v=20261121-problems"></script>\n<script src="./assets/js/admin.js"></script>',
+    '<script src="./assets/js/site.js?v=20261128-diagnostics"></script>',
+    '<script src="./assets/js/site.js?v=20261128-diagnostics"></script>\n<script src="./assets/js/admin.js"></script>',
   );
   fs.writeFileSync(p, html);
 }
@@ -915,8 +917,8 @@ for (const c of course.chapters) {
 const submitPath = path.join(root, "submit.html");
 let submitHtml = fs.readFileSync(submitPath, "utf8");
 submitHtml = submitHtml.replace(
-  '<script src="./assets/js/site.js?v=20261121-problems"></script>',
-  `<script>window.EXERCISE_CATALOG = ${JSON.stringify(catalog)};</script>\n<script src="./assets/js/site.js?v=20261121-problems"></script>\n<script src="./assets/js/submit.js?v=20261118-delete"></script>`,
+  '<script src="./assets/js/site.js?v=20261128-diagnostics"></script>',
+  `<script>window.EXERCISE_CATALOG = ${JSON.stringify(catalog)};</script>\n<script src="./assets/js/site.js?v=20261128-diagnostics"></script>\n<script src="./assets/js/submit.js?v=20261118-delete"></script>`,
 );
 fs.writeFileSync(submitPath, submitHtml);
 
