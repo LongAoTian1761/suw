@@ -11,10 +11,11 @@ try {
     $env:SUPABASE_SERVICE_ROLE_KEY = [System.Net.NetworkCredential]::new('', $diagnosticKey).Password
     $env:SUW_REVIEW_SMTP = Get-Content -LiteralPath (Join-Path $diagnosticDir 'review-smtp.json') -Raw
     $env:SUW_REVIEW_SMTP_PASSWORD = [System.Net.NetworkCredential]::new('', $diagnosticMailKey).Password
+    $env:SUW_SMTP_PROXY = $env:https_proxy
     & python (Join-Path $PSScriptRoot 'collect-frontend-events.py')
-    if ($LASTEXITCODE -ne 0) { throw '日志收集失败，请检查本地配置和网络。' }
+    if ($LASTEXITCODE -ne 0) { throw 'Diagnostics collection failed; check local configuration and network.' }
 } finally {
-    Remove-Item Env:SUPABASE_SERVICE_ROLE_KEY, Env:SUW_REVIEW_SMTP_PASSWORD, Env:SUW_REVIEW_SMTP, Env:SUPABASE_URL -ErrorAction SilentlyContinue
+    Remove-Item Env:SUPABASE_SERVICE_ROLE_KEY, Env:SUW_REVIEW_SMTP_PASSWORD, Env:SUW_REVIEW_SMTP, Env:SUPABASE_URL, Env:SUW_SMTP_PROXY -ErrorAction SilentlyContinue
     if ($diagnosticKey) { $diagnosticKey.Dispose() }
     if ($diagnosticMailKey) { $diagnosticMailKey.Dispose() }
     $diagnosticMutex.ReleaseMutex()

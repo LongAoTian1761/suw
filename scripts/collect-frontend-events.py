@@ -4,8 +4,21 @@ import os
 from pathlib import Path
 import smtplib
 import ssl
+import http.client
 from email.message import EmailMessage
 from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+
+
+class ProxySMTPSSL(smtplib.SMTP_SSL):
+    def _get_socket(self, host, port, timeout):
+        proxy = urlsplit(os.environ['SUW_SMTP_PROXY'])
+        if proxy.scheme != 'http' or not proxy.hostname or proxy.username:
+            raise ValueError('Unsupported SMTP proxy')
+        tunnel = http.client.HTTPConnection(proxy.hostname, proxy.port or 80, timeout=timeout)
+        tunnel.set_tunnel(host, port)
+        tunnel.connect()
+        return self.context.wrap_socket(tunnel.sock, server_hostname=host)
 
 
 def main():
@@ -34,7 +47,8 @@ def main():
         for r in rows))
     context = ssl.create_default_context()
     if config['mode'] == 'ssl':
-        client = smtplib.SMTP_SSL(config['host'], int(config['port']), timeout=20, context=context)
+        smtp_class = ProxySMTPSSL if os.environ.get('SUW_SMTP_PROXY') else smtplib.SMTP_SSL
+        client = smtp_class(config['host'], int(config['port']), timeout=20, context=context)
     elif config['mode'] == 'starttls':
         client = smtplib.SMTP(config['host'], int(config['port']), timeout=20)
     else:
