@@ -59,7 +59,19 @@
       : "answers";
     var start = Date.now();
     try {
-      var res = await fetch(url, options);
+      var res;
+      var readOnly = method === "GET" || action === "my-submissions";
+      for (var attempt = 0; ; attempt++) {
+        var request = Object.assign({}, options);
+        if (readOnly && typeof AbortSignal !== "undefined" && AbortSignal.timeout) request.signal = AbortSignal.timeout(12000);
+        try {
+          res = await fetch(url, request);
+          if (!readOnly || attempt >= 1 || res.status < 500) break;
+        } catch (error) {
+          if (!readOnly || attempt >= 1) throw error;
+        }
+        await new Promise(function (resolve) { setTimeout(resolve, 700); });
+      }
       var context = { method: method, endpoint: action };
       if (!res.ok) {
         try {

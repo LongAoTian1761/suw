@@ -12,6 +12,14 @@
     catch (_) { return []; }
   }
   function write(k, rows) { try { localStorage.setItem(k, JSON.stringify(rows.slice(-100))); } catch (_) {} }
+  function safePath(value) {
+    try {
+      var u = new URL(value, location.href);
+      // Only public, generated assets; user attachment names may contain private data.
+      return /\/(assets\/(js|css|vendor|problems)\/[a-zA-Z0-9_./-]+)$/.test(u.pathname)
+        ? u.pathname.slice(-200) : (u.pathname.indexOf("/storage/") >= 0 ? "attachment" : "external-or-other");
+    } catch (_) { return ""; }
+  }
   function record(action, code, status, duration, context) {
     if (actions.indexOf(action) < 0 || codes.indexOf(code) < 0) return;
     var match = location.pathname.match(/\/chapters\/ch\d+\/(\d+)_([\d]+)\.html$/);
@@ -27,6 +35,8 @@
     row.online = typeof navigator === "undefined" ? null : navigator.onLine;
     row.method = /^(GET|POST|PATCH|DELETE)$/.test(context.method || "") ? context.method : "";
     row.serverCode = /^[A-Z0-9_]{1,30}$/.test(context.serverCode || "") ? context.serverCode : "";
+    row.resource = context.resource ? safePath(context.resource) : "";
+    row.column = Math.max(0, Number(context.column) || 0);
     row.line = Math.max(0, Number(context.line) || 0);
     var signature = [row.action, row.code, row.exercise, row.status].join(":");
     if (code !== "ok" && sent[signature] && Date.now() - sent[signature] < 60000) return;
@@ -45,11 +55,19 @@
       for (var i = 0; i < 10; i++) {
         var pending = read(queueKey), row = pending[0];
         if (!row) break;
-        var res = await fetch(sb.url.replace(/\/$/, "") + "/rest/v1/rpc/report_frontend_event", {
+        var reportBody = { p_action: row.action, p_code: row.code, p_exercise: row.exercise, p_status: row.status, p_duration: row.duration };
+        var details = { page: row.page, online: row.online, method: row.method, serverCode: row.serverCode, resource: row.resource, line: row.line, column: row.column };
+        var res = await fetch(sb.url.replace(/\/$/, "") + "/rest/v1/rpc/report_frontend_event_v2", {
           method: "POST", headers: { "content-type": "application/json", apikey: sb.anonKey, authorization: "Bearer " + sb.anonKey },
-          body: JSON.stringify({ p_action: row.action, p_code: row.code, p_exercise: row.exercise, p_status: row.status, p_duration: row.duration }),
+          body: JSON.stringify(Object.assign({}, reportBody, { p_details: details })),
           signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined
         });
+        if (res.status === 404) {
+          res = await fetch(sb.url.replace(/\/$/, "") + "/rest/v1/rpc/report_frontend_event", {
+            method: "POST", headers: { "content-type": "application/json", apikey: sb.anonKey, authorization: "Bearer " + sb.anonKey },
+            body: JSON.stringify(reportBody), signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined
+          });
+        }
         if (!res.ok) break;
         // Read again to preserve events added while the request was pending.
         var latest = read(queueKey);
@@ -65,7 +83,7 @@
       setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     }
   };
-  window.addEventListener("error", function (e) { record(e.target && e.target !== window ? "resource" : "runtime", "exception", 0, 0, { line: e.lineno }); }, true);
+  window.addEventListener("error", function (e) { record(e.target && e.target !== window ? "resource" : "runtime", "exception", 0, 0, { line: e.lineno, column: e.colno, resource: e.filename || (e.target && (e.target.src || e.target.href)) }); }, true);
   window.addEventListener("unhandledrejection", function (e) { if (e.reason && e.reason.name === "BackendError") return; record("runtime", "rejection"); });
   window.addEventListener("online", flush);
   if (config.cloud === true) { setInterval(flush, 60000); flush(); }

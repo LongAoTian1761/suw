@@ -44,7 +44,7 @@ def main():
     message['Subject'] = '国际宏观网站错误汇总 · ' + str(len(rows)) + ' 条'
     message.set_content('\n'.join(
         f"{r['created_at']} | 题目 {r['exercise'] or '公共页面'} | {r['action']} | {r['code']} | HTTP {r['status']} | {r['duration']}ms"
-        for r in rows))
+        for r in rows) + '\n\n详细定位（旧日志可能为空）：\n' + '\n'.join(json.dumps(r.get('details', {}), ensure_ascii=False) for r in rows))
     context = ssl.create_default_context()
     if config['mode'] == 'ssl':
         smtp_class = ProxySMTPSSL if os.environ.get('SUW_SMTP_PROXY') else smtplib.SMTP_SSL
