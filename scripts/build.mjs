@@ -152,8 +152,8 @@ window.SITE_CONFIG = ${JSON.stringify({
 window.SEARCH_INDEX = /*SEARCH_INDEX_TOKEN*/[];
 </script>
 ${inline}
-<script src="${rootPrefix}/assets/js/diagnostics.js?v=20261128"></script>
-<script src="${rootPrefix}/assets/js/backend.js?v=20261128"></script>
+<script src="${rootPrefix}/assets/js/diagnostics.js?v=20261201"></script>
+<script src="${rootPrefix}/assets/js/backend.js?v=20261201"></script>
 <script src="${rootPrefix}/assets/js/site.js?v=20261128-diagnostics"></script>
 </body>
 </html>

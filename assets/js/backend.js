@@ -35,16 +35,16 @@
   var lastFetchOk = null;
 
   function BackendError(message, detail) {
-    logEvent("runtime", "exception");
+
     var e = new Error(message);
     e.name = "BackendError";
     e.detail = detail;
     return e;
   }
 
-  function logEvent(action, code, status, duration) {
+  function logEvent(action, code, status, duration, context) {
     try {
-      if (window.SUWDiagnostics) window.SUWDiagnostics.record(action, code, status, duration);
+      if (window.SUWDiagnostics) window.SUWDiagnostics.record(action, code, status, duration, context);
     } catch (_) { /* Diagnostics must never change the request outcome. */ }
   }
 
@@ -60,7 +60,14 @@
     var start = Date.now();
     try {
       var res = await fetch(url, options);
-      logEvent(action, res.ok ? "ok" : "http", res.status, Date.now() - start);
+      var context = { method: method, endpoint: action };
+      if (!res.ok) {
+        try {
+          var failure = await res.clone().json();
+          context.serverCode = /^[A-Z0-9_]{1,30}$/.test(failure.code || "") ? failure.code : "";
+        } catch (_) {}
+      }
+      logEvent(action, res.ok ? "ok" : "http", res.status, Date.now() - start, context);
       return res;
     } catch (err) {
       logEvent(action, err.name === "TimeoutError" || err.name === "AbortError" ? "timeout" : "network", 0, Date.now() - start);
@@ -296,7 +303,7 @@
           revision: Number(payload.revision || 1) + 1,
           updated_at: new Date().toISOString(),
         };
-        return trackedFetch(URL_BASE + "/rest/v1/" + TABLE + "?id=eq." + encodeURIComponent(id), {
+        return trackedFetch(URL_BASE + "/rest/v1/" + TABLE + "?select=id,status,revision,attachments&id=eq." + encodeURIComponent(id), {
           method: "PATCH",
           headers: authHeaders(
             { "content-type": "application/json", prefer: "return=representation" },
@@ -325,7 +332,7 @@
   /* 撤回 = status 改成 withdrawn；恢复 = 改回 verified。记录留在库里，
      老师仍然看得到，随时可以恢复或删除。 */
   function setStatus(id, status) {
-    return trackedFetch(URL_BASE + "/rest/v1/" + TABLE + "?id=eq." + encodeURIComponent(id), {
+    return trackedFetch(URL_BASE + "/rest/v1/" + TABLE + "?select=id,status,revision,attachments&id=eq." + encodeURIComponent(id), {
       method: "PATCH",
       headers: authHeaders(
         { "content-type": "application/json", prefer: "return=representation" },

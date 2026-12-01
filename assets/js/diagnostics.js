@@ -12,7 +12,7 @@
     catch (_) { return []; }
   }
   function write(k, rows) { try { localStorage.setItem(k, JSON.stringify(rows.slice(-100))); } catch (_) {} }
-  function record(action, code, status, duration) {
+  function record(action, code, status, duration, context) {
     if (actions.indexOf(action) < 0 || codes.indexOf(code) < 0) return;
     var match = location.pathname.match(/\/chapters\/ch\d+\/(\d+)_([\d]+)\.html$/);
     var row = {
@@ -21,6 +21,13 @@
       status: Math.max(0, Math.min(599, Number(status) || 0)),
       duration: Math.max(0, Math.min(120000, Math.round(Number(duration) || 0)))
     };
+    context = context || {};
+    row.page = /\/(submit|answers|admin)\.html$/.test(location.pathname)
+      ? location.pathname.split("/").pop() : (match ? "exercise" : "other");
+    row.online = typeof navigator === "undefined" ? null : navigator.onLine;
+    row.method = /^(GET|POST|PATCH|DELETE)$/.test(context.method || "") ? context.method : "";
+    row.serverCode = /^[A-Z0-9_]{1,30}$/.test(context.serverCode || "") ? context.serverCode : "";
+    row.line = Math.max(0, Number(context.line) || 0);
     var signature = [row.action, row.code, row.exercise, row.status].join(":");
     if (code !== "ok" && sent[signature] && Date.now() - sent[signature] < 60000) return;
     sent[signature] = Date.now();
@@ -58,8 +65,8 @@
       setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     }
   };
-  window.addEventListener("error", function (e) { record(e.target && e.target !== window ? "resource" : "runtime", "exception"); }, true);
-  window.addEventListener("unhandledrejection", function () { record("runtime", "rejection"); });
+  window.addEventListener("error", function (e) { record(e.target && e.target !== window ? "resource" : "runtime", "exception", 0, 0, { line: e.lineno }); }, true);
+  window.addEventListener("unhandledrejection", function (e) { if (e.reason && e.reason.name === "BackendError") return; record("runtime", "rejection"); });
   window.addEventListener("online", flush);
   if (config.cloud === true) { setInterval(flush, 60000); flush(); }
 })();
