@@ -138,12 +138,21 @@ async function apiSave(body, res) {
 
   const r = await fetch(URL_BASE + `/rest/v1/${TABLE}?id=eq.${encodeURIComponent(data.id)}`, {
     method: "PATCH",
-    headers: { ...AUTH, "content-type": "application/json", prefer: "return=minimal" },
+    headers: { ...AUTH, "content-type": "application/json", prefer: "return=representation" },
     body: JSON.stringify(patch),
   });
   const text = await r.text();
   if (!r.ok) return json(res, r.status, { error: text.slice(0, 400) });
-  json(res, 200, { ok: true, id: data.id, patch });
+  const rows = text ? JSON.parse(text) : [];
+  if (!Array.isArray(rows) || rows.length !== 1 || rows[0].id !== data.id) {
+    return json(res, 409, { error: "保存未生效：数据库没有更新这条答案" });
+  }
+  for (const field of ["status", "grade", "feedback"]) {
+    if (field in patch && rows[0][field] !== patch[field]) {
+      return json(res, 409, { error: `保存未生效：数据库拒绝修改“${field}”字段` });
+    }
+  }
+  json(res, 200, { ok: true, id: data.id, saved: rows[0] });
 }
 
 /* --------------------------------------------------------------- 服务器 */

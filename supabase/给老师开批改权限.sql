@@ -43,6 +43,40 @@ $$;
 revoke all on function public.is_teacher() from public;
 grant execute on function public.is_teacher() to authenticated;
 
+-- 放行 teachers 名单中的网页登录老师。否则旧触发器会把批语、等级恢复为空，
+-- 而前端只能看到一个表面成功的 204 响应。
+create or replace function public.protect_submission_fields()
+returns trigger
+language plpgsql
+as $$
+begin
+  if current_user in ('service_role', 'postgres', 'supabase_admin')
+     or (auth.role() = 'authenticated' and public.is_teacher()) then
+    return new;
+  end if;
+
+  if tg_op = 'INSERT' then
+    new.grade      := '';
+    new.feedback   := '';
+    new.graded_at  := null;
+    new.helpful    := 0;
+    new.revision   := 1;
+  else
+    new.grade      := old.grade;
+    new.feedback   := old.feedback;
+    new.graded_at  := old.graded_at;
+    new.helpful    := old.helpful;
+    new.edit_token := old.edit_token;
+    new.created_at := old.created_at;
+    if new.revision is null or new.revision <= old.revision then
+      new.revision := old.revision + 1;
+    end if;
+  end if;
+  return new;
+end $$;
+
+grant execute on function public.protect_submission_fields() to anon, authenticated;
+
 revoke all on public.submissions from authenticated;
 grant select (
   id, created_at, updated_at, exercise, author, author_note, title, body, tags,

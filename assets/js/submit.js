@@ -457,9 +457,10 @@
           (a.title ? '<h3 class="answer-card__title">' + OEM.esc(a.title) + "</h3>" : "") +
           '<div class="answer-card__body">' + OEM.bodyHtml(a.body, a.attachments) + "</div>" +
           OEM.attachmentList(a.attachments) +
-          (a.feedback
+          (a.feedback || (a.feedbackAttachments && a.feedbackAttachments.length)
             ? '<div class="feedback"><span class="feedback__label">教师批语</span>' +
-              '<div class="feedback__body">' + OEM.md(a.feedback) + "</div></div>"
+              (a.feedback ? '<div class="feedback__body">' + OEM.md(a.feedback) + "</div>" : "") +
+              '<div class="feedback__attachments">' + OEM.attachmentList(a.feedbackAttachments) + "</div></div>"
             : "") +
           '<div class="answer-card__foot">' +
           '<span class="tag' + (withdrawn ? "" : " tag--official") + '">' +

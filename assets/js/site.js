@@ -749,12 +749,11 @@
           '">' + bodyHtml(a.translation.body, a.attachments) + "</div>"
         : "") +
       attachmentList(a.attachments) +
-      (a.feedback
+      (a.feedback || (a.feedbackAttachments && a.feedbackAttachments.length)
         ? '<div class="feedback">' +
           '<span class="feedback__label">教师批语</span>' +
-          '<div class="feedback__body">' +
-          md(a.feedback) +
-          "</div>" +
+          (a.feedback ? '<div class="feedback__body">' + md(a.feedback) + "</div>" : "") +
+          '<div class="feedback__attachments">' + attachmentList(a.feedbackAttachments) + "</div>" +
           "</div>"
         : "") +
       '<div class="answer-card__foot">' +

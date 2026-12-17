@@ -14,11 +14,12 @@
   var BASE = String(SB.url || "").replace(/\/+$/, "");
   var KEY = String(SB.anonKey || "");
   var TABLE = SB.table || "submissions";
+  var BUCKET = SB.bucket || "answer-uploads";
   var SESSION_KEY = "oem-admin-session-v1";
 
   var COLS =
     "id,created_at,updated_at,exercise,author,author_note,title,body,tags," +
-    "attachments,status,grade,feedback,graded_at,revision";
+    "attachments,status,grade,feedback,feedback_attachments,graded_at,revision";
 
   var LABEL = {
     verified: "已发布",
@@ -256,17 +257,75 @@
   }
 
   function save(id, patch) {
-    return api("/rest/v1/" + TABLE + "?id=eq." + encodeURIComponent(id), {
+    return api(
+      "/rest/v1/" + TABLE + "?id=eq." + encodeURIComponent(id) +
+        "&select=id,status,grade,feedback,feedback_attachments,graded_at",
+      {
       method: "PATCH",
-      headers: headers({ prefer: "return=minimal" }),
+      headers: headers({ prefer: "return=representation" }),
       body: JSON.stringify(patch),
-    }).then(function (res) {
+      },
+    ).then(function (res) {
       if (!res.ok) {
         return res.text().then(function (t) {
           throw new Error("保存失败：" + t.slice(0, 160));
         });
       }
-      return load();
+      return res.json().then(function (saved) {
+        if (!Array.isArray(saved) || saved.length !== 1 || saved[0].id !== id) {
+          throw new Error("保存未生效：数据库没有更新这条答案，请检查老师权限。 ");
+        }
+        ["status", "grade", "feedback"].forEach(function (field) {
+          if (Object.prototype.hasOwnProperty.call(patch, field) && saved[0][field] !== patch[field]) {
+            throw new Error("保存未生效：数据库拒绝修改“" + field + "”字段。");
+          }
+        });
+        if (Object.prototype.hasOwnProperty.call(patch, "feedback_attachments") &&
+            JSON.stringify(saved[0].feedback_attachments || []) !==
+              JSON.stringify(patch.feedback_attachments || [])) {
+          throw new Error("保存未生效：数据库拒绝修改批语附件。");
+        }
+        return load().then(function () { return saved[0]; });
+      });
+    });
+  }
+
+  function fileSize(bytes) {
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " KB";
+    return (bytes / 1024 / 1024).toFixed(1) + " MB";
+  }
+
+  function uploadFeedbackFile(id, file) {
+    var safe = String(file.name || "file").replace(/[^0-9A-Za-z._\u4e00-\u9fff-]+/g, "-");
+    var path = "teacher-feedback/" + id + "/" + Date.now() + "-" +
+      Math.random().toString(36).slice(2, 8) + "-" + safe;
+    return ensureFresh().then(function (s) {
+      if (!s) throw new Error("登录已过期，请重新登录。");
+      return fetch(BASE + "/storage/v1/object/" + BUCKET + "/" +
+        path.split("/").map(encodeURIComponent).join("/"), {
+        method: "POST",
+        headers: {
+          apikey: KEY,
+          authorization: "Bearer " + s.access_token,
+          "content-type": file.type || "application/octet-stream",
+          "x-upsert": "false",
+        },
+        body: file,
+      });
+    }).then(function (res) {
+      if (!res.ok) return res.text().then(function (t) {
+        throw new Error("附件上传失败：" + t.slice(0, 120));
+      });
+      return {
+        name: file.name,
+        type: file.type || "application/octet-stream",
+        size: fileSize(file.size),
+        bytes: file.size,
+        path: path,
+        url: BASE + "/storage/v1/object/public/" + BUCKET + "/" +
+          path.split("/").map(encodeURIComponent).join("/"),
+      };
     });
   }
 
@@ -353,6 +412,9 @@
     if (!current) return;
     renderList();
     var r = current;
+    var feedbackFiles = Array.isArray(r.feedback_attachments)
+      ? r.feedback_attachments.slice() : [];
+    var pendingFeedbackFiles = [];
     els["admin-detail"].innerHTML =
       "<h2>习题 " + OEM.esc(r.exercise) + " · " + OEM.esc(r.author) + "</h2>" +
       '<p class="admin-meta">提交于 ' +
@@ -381,9 +443,16 @@
         })
         .join("") +
       "</select></div>" +
-      '<label for="g-feedback">批语（支持 Markdown 与 LaTeX，会公开显示在答案下面）</label>' +
+      '<div class="admin-feedback-head"><label for="g-feedback">批语（支持 Markdown 与 LaTeX，会公开显示在答案下面）</label>' +
+      '<span class="admin-feedback-tools">' +
+      '<button type="button" class="btn btn--outline btn--sm" id="g-add-image">上传图片</button>' +
+      '<button type="button" class="btn btn--outline btn--sm" id="g-add-pdf">上传 PDF</button>' +
+      '<input type="file" id="g-image-files" accept="image/*" multiple hidden>' +
+      '<input type="file" id="g-pdf-files" accept="application/pdf,.pdf" multiple hidden>' +
+      '</span></div>' +
       '<textarea id="g-feedback" maxlength="4000" placeholder="例如：第一步的符号约定要写清楚；结论正确。">' +
       OEM.esc(r.feedback || "") + "</textarea>" +
+      '<div class="admin-feedback-files" id="g-feedback-files"></div>' +
       '<div class="admin-actions">' +
       '<button type="button" class="btn btn--primary btn--sm" id="g-save">保存</button>' +
       '<button type="button" class="btn btn--outline btn--sm" id="g-hide">撤下这条</button>' +
@@ -400,15 +469,77 @@
       else m.removeAttribute("data-tone");
     };
 
+    function renderFeedbackFiles() {
+      var box = document.getElementById("g-feedback-files");
+      if (!box) return;
+      var all = feedbackFiles.map(function (f) { return { file: f, pending: false }; })
+        .concat(pendingFeedbackFiles.map(function (f) {
+          return { file: { name: f.name, size: fileSize(f.size) }, pending: true };
+        }));
+      box.innerHTML = all.map(function (item, index) {
+        return '<span class="admin-feedback-file">' + OEM.esc(item.file.name || "附件") +
+          (item.file.size ? ' <small>' + OEM.esc(item.file.size) + '</small>' : "") +
+          (item.pending ? ' <em>待上传</em>' : "") +
+          '<button type="button" data-remove-feedback-file="' + index + '" aria-label="移除附件">×</button></span>';
+      }).join("");
+      box.querySelectorAll("[data-remove-feedback-file]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          var index = Number(button.getAttribute("data-remove-feedback-file"));
+          if (index < feedbackFiles.length) feedbackFiles.splice(index, 1);
+          else pendingFeedbackFiles.splice(index - feedbackFiles.length, 1);
+          renderFeedbackFiles();
+        });
+      });
+    }
+
+    function addFiles(list, kind) {
+      Array.prototype.forEach.call(list || [], function (file) {
+        var ok = kind === "image" ? /^image\//.test(file.type) :
+          file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+        if (!ok) return;
+        if (file.size > 12 * 1024 * 1024) {
+          note(file.name + " 超过 12 MB，未加入。", "warn");
+          return;
+        }
+        if (feedbackFiles.length + pendingFeedbackFiles.length >= 6) {
+          note("每条批语最多上传 6 个附件。", "warn");
+          return;
+        }
+        pendingFeedbackFiles.push(file);
+      });
+      renderFeedbackFiles();
+    }
+
+    renderFeedbackFiles();
+    document.getElementById("g-add-image").addEventListener("click", function () {
+      document.getElementById("g-image-files").click();
+    });
+    document.getElementById("g-add-pdf").addEventListener("click", function () {
+      document.getElementById("g-pdf-files").click();
+    });
+    document.getElementById("g-image-files").addEventListener("change", function () {
+      addFiles(this.files, "image"); this.value = "";
+    });
+    document.getElementById("g-pdf-files").addEventListener("change", function () {
+      addFiles(this.files, "pdf"); this.value = "";
+    });
+
     document.getElementById("g-save").addEventListener("click", function () {
       var grade = document.getElementById("g-grade").value;
       var feedback = document.getElementById("g-feedback").value;
-      note("保存中…");
-      save(r.id, {
-        grade: grade,
-        feedback: feedback,
-        status: document.getElementById("g-status").value,
-        graded_at: grade || feedback ? new Date().toISOString() : null,
+      note(pendingFeedbackFiles.length ? "正在上传附件…" : "保存中…");
+      Promise.all(pendingFeedbackFiles.map(function (file) {
+        return uploadFeedbackFile(r.id, file);
+      })).then(function (uploaded) {
+        feedbackFiles = feedbackFiles.concat(uploaded);
+        pendingFeedbackFiles = [];
+        return save(r.id, {
+          grade: grade,
+          feedback: feedback,
+          feedback_attachments: feedbackFiles,
+          status: document.getElementById("g-status").value,
+          graded_at: grade || feedback || feedbackFiles.length ? new Date().toISOString() : null,
+        });
       })
         .then(function () { note("已保存。", "ok"); })
         .catch(function (e) { note(e.message, "warn"); });

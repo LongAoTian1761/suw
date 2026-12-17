@@ -372,7 +372,7 @@
   /* ------------------------------------------- read back one's own work */
 
   var PUBLIC_COLS =
-    "id,created_at,updated_at,exercise,author,title,body,tags,attachments,status,helpful,feedback,revision";
+    "id,created_at,updated_at,exercise,author,title,body,tags,attachments,status,helpful,feedback,feedback_attachments,revision";
 
   async function fetchPages(url, options) {
     var rows = [];
@@ -470,6 +470,7 @@
       body: r.body || "",
       attachments: Array.isArray(r.attachments) ? r.attachments : [],
       feedback: r.feedback || "",
+      feedbackAttachments: Array.isArray(r.feedback_attachments) ? r.feedback_attachments : [],
       revision: Number(r.revision) || 1,
     };
   }

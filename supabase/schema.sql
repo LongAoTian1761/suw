@@ -32,6 +32,7 @@ create table if not exists public.submissions (
   edit_token   text        not null default '',
   -- 老师批改
   feedback     text        not null default '',
+  feedback_attachments jsonb not null default '[]'::jsonb,
   grade        text        not null default '',
   graded_at    timestamptz,
   -- 同学自己改过几次
@@ -61,6 +62,7 @@ create table if not exists public.submissions (
 -- 从旧版本升级上来的表，把这些列补上
 alter table public.submissions add column if not exists edit_token text not null default '';
 alter table public.submissions add column if not exists feedback   text not null default '';
+alter table public.submissions add column if not exists feedback_attachments jsonb not null default '[]'::jsonb;
 alter table public.submissions add column if not exists grade      text not null default '';
 alter table public.submissions add column if not exists graded_at  timestamptz;
 alter table public.submissions add column if not exists revision   integer not null default 1;
@@ -81,6 +83,9 @@ alter table public.submissions add constraint submissions_grade_len
 alter table public.submissions drop constraint if exists submissions_feedback_len;
 alter table public.submissions add constraint submissions_feedback_len
   check (char_length(feedback) <= 4000);
+alter table public.submissions drop constraint if exists submissions_feedback_attachments_array;
+alter table public.submissions add constraint submissions_feedback_attachments_array
+  check (jsonb_typeof(feedback_attachments) = 'array' and jsonb_array_length(feedback_attachments) <= 6);
 
 create index if not exists submissions_exercise_idx
   on public.submissions (exercise);
@@ -185,7 +190,7 @@ revoke all on public.submissions from anon;
 
 grant select (
   id, created_at, updated_at, exercise, author, title, body, tags,
-  attachments, status, helpful, feedback, revision
+  attachments, status, helpful, feedback, feedback_attachments, revision
 ) on public.submissions to anon;
 
 grant insert on public.submissions to anon;
@@ -194,25 +199,42 @@ grant update on public.submissions to anon;
 -- 不让同学伪造批语、等级，也不让他们改动设备令牌和提交时间。
 -- 注意：这个函数**不能**写成 security definer，
 -- 否则 current_user 永远是函数属主，就分辨不出是谁在写入了。
+create table if not exists public.teachers (
+  email text primary key, note text not null default '', created_at timestamptz not null default now()
+);
+
+create or replace function public.is_teacher()
+returns boolean language sql stable security definer set search_path = public
+as $$
+  select exists (select 1 from public.teachers t
+    where lower(t.email) = lower(coalesce(auth.jwt() ->> 'email', '')))
+$$;
+
+grant execute on function public.is_teacher() to authenticated;
+
 create or replace function public.protect_submission_fields()
 returns trigger
 language plpgsql
 as $$
 begin
-  -- 老师那边（控制台 Table Editor、批改工具、SQL Editor）不受限制
-  if current_user in ('service_role', 'postgres', 'supabase_admin') then
+  -- 后台服务与 teachers 名单中的网页登录老师不受学生字段保护限制。
+  -- 网页老师使用 authenticated 数据库角色，因此必须再检查 JWT 邮箱。
+  if current_user in ('service_role', 'postgres', 'supabase_admin')
+     or (auth.role() = 'authenticated' and public.is_teacher()) then
     return new;
   end if;
 
   if tg_op = 'INSERT' then
     new.grade      := '';
     new.feedback   := '';
+    new.feedback_attachments := '[]'::jsonb;
     new.graded_at  := null;
     new.helpful    := 0;
     new.revision   := 1;
   else
     new.grade      := old.grade;
     new.feedback   := old.feedback;
+    new.feedback_attachments := old.feedback_attachments;
     new.graded_at  := old.graded_at;
     new.helpful    := old.helpful;
     new.edit_token := old.edit_token;
@@ -280,6 +302,15 @@ create policy "anyone can read homework files"
   to anon, authenticated
   using (bucket_id = 'answer-uploads');
 
+drop policy if exists "teachers can upload feedback files" on storage.objects;
+create policy "teachers can upload feedback files"
+  on storage.objects for insert to authenticated
+  with check (
+    bucket_id = 'answer-uploads'
+    and (storage.foldername(name))[1] = 'teacher-feedback'
+    and public.is_teacher()
+  );
+
 -- ===========================================================================
 --  老师的操作（批改、撤下、删除）用 service_role，它会绕过 RLS。
 --  可以在 Supabase 控制台的 Table Editor 里改，或者在本机跑：
@@ -331,11 +362,11 @@ grant execute on function public.is_teacher() to authenticated;
 revoke all on public.submissions from authenticated;
 grant select (
   id, created_at, updated_at, exercise, author, author_note, title, body, tags,
-  attachments, status, helpful, feedback, grade, graded_at, revision
+  attachments, status, helpful, feedback, feedback_attachments, grade, graded_at, revision
 ) on public.submissions to authenticated;
 
 -- 老师能改的列：状态、等级、批语
-grant update (status, grade, feedback, graded_at) on public.submissions to authenticated;
+grant update (status, grade, feedback, feedback_attachments, graded_at) on public.submissions to authenticated;
 grant delete on public.submissions to authenticated;
 grant execute on function public.can_edit(uuid) to authenticated;
 

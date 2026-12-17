@@ -33,6 +33,40 @@ $$;
 revoke all on function public.is_teacher() from public;
 grant execute on function public.is_teacher() to authenticated;
 
+-- 旧版 protect_submission_fields 会把 authenticated 老师写入的 grade / feedback
+-- 静默恢复成旧值。重新定义触发器函数，明确放行 teachers 名单中的账号。
+create or replace function public.protect_submission_fields()
+returns trigger
+language plpgsql
+as $$
+begin
+  if current_user in ('service_role', 'postgres', 'supabase_admin')
+     or (auth.role() = 'authenticated' and public.is_teacher()) then
+    return new;
+  end if;
+
+  if tg_op = 'INSERT' then
+    new.grade      := '';
+    new.feedback   := '';
+    new.graded_at  := null;
+    new.helpful    := 0;
+    new.revision   := 1;
+  else
+    new.grade      := old.grade;
+    new.feedback   := old.feedback;
+    new.graded_at  := old.graded_at;
+    new.helpful    := old.helpful;
+    new.edit_token := old.edit_token;
+    new.created_at := old.created_at;
+    if new.revision is null or new.revision <= old.revision then
+      new.revision := old.revision + 1;
+    end if;
+  end if;
+  return new;
+end $$;
+
+grant execute on function public.protect_submission_fields() to anon, authenticated;
+
 revoke all on public.submissions from authenticated;
 grant select (
   id, created_at, updated_at, exercise, author, author_note, title, body, tags,
