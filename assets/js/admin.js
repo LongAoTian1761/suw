@@ -253,8 +253,27 @@
       })
       .then(function (data) {
         rows = data || [];
-        renderList();
+        return api('/rest/v1/teacher_feedback_drafts?select=submission_id,body,attachments,updated_at').then(function (res) {
+          if (!res.ok) return [];
+          return res.json();
+        }).then(function (drafts) {
+          rows.forEach(function (row) {
+            row.feedbackDraft = drafts.filter(function (d) { return d.submission_id === row.id; })[0] || null;
+          });
+          renderList();
+        });
       });
+  }
+
+  function saveDraft(id, body, attachments) {
+    return api('/rest/v1/teacher_feedback_drafts?on_conflict=submission_id', {
+      method: 'POST',
+      headers: headers({ prefer: 'resolution=merge-duplicates,return=representation' }),
+      body: JSON.stringify({ submission_id: id, body: body, attachments: attachments, updated_at: new Date().toISOString() }),
+    }).then(function (res) {
+      if (!res.ok) throw new Error('草稿保存失败，请确认已执行 feedback-drafts.sql 数据库升级。');
+      return res.json();
+    });
   }
 
   function save(id, patch) {
@@ -420,8 +439,9 @@
     if (!current) return;
     renderList();
     var r = current;
-    var feedbackFiles = Array.isArray(r.feedback_attachments)
-      ? r.feedback_attachments.slice() : [];
+    var draft = r.feedbackDraft;
+    var feedbackFiles = (draft ? draft.attachments : r.feedback_attachments) || [];
+    feedbackFiles = feedbackFiles.slice();
     var pendingFeedbackFiles = [];
     els["admin-detail"].innerHTML =
       "<h2>习题 " + OEM.esc(r.exercise) + " · " + OEM.esc(r.author) + "</h2>" +
@@ -459,10 +479,15 @@
       '<input type="file" id="g-pdf-files" accept="application/pdf,.pdf" multiple hidden>' +
       '</span></div>' +
       '<textarea id="g-feedback" placeholder="例如：第一步的符号约定要写清楚；结论正确。">' +
-      OEM.esc(String(r.feedback || "").replace(/^<!-- teacher-feedback:withdrawn -->\n/, "")) + "</textarea>" +
+      OEM.esc(draft ? draft.body : String(r.feedback || "").replace(/^<!-- teacher-feedback:withdrawn -->\n/, "")) + "</textarea>" +
       '<div class="admin-feedback-files" id="g-feedback-files"></div>' +
+      '<p class="admin-meta" id="g-feedback-state">' +
+      (String(r.feedback || '').indexOf(WITHDRAWN_FEEDBACK) === 0 ? '已撤回' :
+        r.feedback || (r.feedback_attachments || []).length ? '前台已有发布版本' : '尚未发布') +
+      ' · 保存草稿不会改变前台内容</p>' +
       '<div class="admin-actions">' +
-      '<button type="button" class="btn btn--primary btn--sm" id="g-save">保存</button>' +
+      '<button type="button" class="btn btn--outline btn--sm" id="g-save">保存草稿</button>' +
+      '<button type="button" class="btn btn--primary btn--sm" id="g-publish">发布批语</button>' +
       '<button type="button" class="btn btn--outline btn--sm" id="g-hide">撤回批语</button>' +
       '<button type="button" class="btn btn--quiet btn--sm" id="g-delete">删除批语</button>' +
       '<span class="admin-msg" id="g-msg"></span></div></div>';
@@ -538,7 +563,9 @@
       addFiles(this.files, "pdf"); this.value = "";
     });
 
-    document.getElementById("g-save").addEventListener("click", function () {
+    function persistFeedback(publish) {
+      if (persistFeedback.busy) return;
+      persistFeedback.busy = true;
       var grade = document.getElementById("g-grade").value;
       var feedback = document.getElementById("g-feedback").value;
       note(pendingFeedbackFiles.length ? "正在上传附件…" : "保存中…");
@@ -547,36 +574,47 @@
       })).then(function (uploaded) {
         feedbackFiles = feedbackFiles.concat(uploaded);
         pendingFeedbackFiles = [];
-        return save(r.id, {
+        return saveDraft(r.id, feedback, feedbackFiles).then(function () {
+          renderFeedbackFiles();
+          if (!publish) return load();
+          return save(r.id, {
           grade: grade,
           feedback: feedback,
           feedback_attachments: feedbackFiles,
           graded_at: grade || feedback || feedbackFiles.length ? new Date().toISOString() : null,
+          });
         });
       })
         .then(function () {
           renderFeedbackFiles();
-          note("已保存。", "ok");
+          note(publish ? "批语已发布。" : "草稿已保存，尚未发布。", "ok");
         })
-        .catch(function (e) { note(e.message, "warn"); });
+        .catch(function (e) { renderFeedbackFiles(); note(e.message, "warn"); })
+        .finally(function () { persistFeedback.busy = false; });
+    }
+    document.getElementById("g-save").addEventListener("click", function () {
+      persistFeedback(false);
+    });
+    document.getElementById("g-publish").addEventListener("click", function () {
+      persistFeedback(true);
     });
 
     document.getElementById("g-hide").addEventListener("click", function () {
       /* 不用 window.confirm：内置浏览器会把原生弹窗吞掉，点了没反应 */
       if (!twice(this, "确定撤回批语？")) return;
       note("处理中…");
-      save(r.id, {
+      saveDraft(r.id, document.getElementById("g-feedback").value, feedbackFiles).then(function () { return save(r.id, {
         feedback: WITHDRAWN_FEEDBACK + document.getElementById("g-feedback").value,
         feedback_attachments: feedbackFiles,
-      })
-        .then(function () { note("批语已撤回，点击保存可重新发布。", "ok"); })
+      }); })
+        .then(function () { note("批语已撤回，点击发布批语可重新发布。", "ok"); })
         .catch(function (e) { note(e.message, "warn"); });
     });
 
     document.getElementById("g-delete").addEventListener("click", function () {
       if (!twice(this, "确定删除批语？")) return;
       note("删除中…");
-      save(r.id, { feedback: "", feedback_attachments: [] })
+      saveDraft(r.id, "", []).then(function () { return save(r.id, { feedback: "", feedback_attachments: [] }); })
         .then(function () {
           feedbackFiles = []; pendingFeedbackFiles = [];
           document.getElementById("g-feedback").value = "";
