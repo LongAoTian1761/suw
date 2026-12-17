@@ -124,7 +124,7 @@ async function apiSave(body, res) {
 
   const patch = {};
   if (typeof data.grade === "string") patch.grade = data.grade.slice(0, 20);
-  if (typeof data.feedback === "string") patch.feedback = data.feedback.slice(0, 4000);
+  if (typeof data.feedback === "string") patch.feedback = data.feedback;
   if (typeof data.status === "string") patch.status = data.status;
 
   const grading = "grade" in patch || "feedback" in patch;

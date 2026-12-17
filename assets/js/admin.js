@@ -458,7 +458,7 @@
       '<input type="file" id="g-image-files" accept="image/*" multiple hidden>' +
       '<input type="file" id="g-pdf-files" accept="application/pdf,.pdf" multiple hidden>' +
       '</span></div>' +
-      '<textarea id="g-feedback" maxlength="4000" placeholder="例如：第一步的符号约定要写清楚；结论正确。">' +
+      '<textarea id="g-feedback" placeholder="例如：第一步的符号约定要写清楚；结论正确。">' +
       OEM.esc(String(r.feedback || "").replace(/^<!-- teacher-feedback:withdrawn -->\n/, "")) + "</textarea>" +
       '<div class="admin-feedback-files" id="g-feedback-files"></div>' +
       '<div class="admin-actions">' +
@@ -485,7 +485,13 @@
           return { file: { name: f.name, size: fileSize(f.size) }, pending: true };
         }));
       box.innerHTML = all.map(function (item, index) {
-        return '<span class="admin-feedback-file">' + OEM.esc(item.file.name || "附件") +
+        var link = item.file.url;
+        var name = OEM.esc(item.file.name || "附件");
+        return '<span class="admin-feedback-file">' +
+          (link ? '<a href="' + OEM.escAttr(link) + '" target="_blank" rel="noopener">' +
+            (/\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(item.file.name || "")
+              ? '<img src="' + OEM.escAttr(link) + '" alt="" style="display:block;max-width:180px;max-height:120px;margin-bottom:6px">' : "") +
+            name + '</a>' : name) +
           (item.file.size ? ' <small>' + OEM.esc(item.file.size) + '</small>' : "") +
           (item.pending ? ' <em>待上传</em>' : "") +
           '<button type="button" data-remove-feedback-file="' + index + '" aria-label="移除附件">×</button></span>';

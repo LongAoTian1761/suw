@@ -1,5 +1,6 @@
 -- 修复“批改台提示已保存，但公开答案没有批语”。
 -- 可在 Supabase SQL Editor 中重复执行。
+alter table public.submissions drop constraint if exists submissions_feedback_len;
 
 alter table public.submissions
   add column if not exists feedback_attachments jsonb not null default '[]'::jsonb;

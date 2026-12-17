@@ -54,9 +54,7 @@ create table if not exists public.submissions (
     -- 空令牌是允许的：升级之前提交的老记录拿不到令牌，它们只是不能再被学生修改。
     check (edit_token = '' or char_length(edit_token) between 16 and 200),
   constraint submissions_grade_len
-    check (char_length(grade) <= 20),
-  constraint submissions_feedback_len
-    check (char_length(feedback) <= 4000)
+    check (char_length(grade) <= 20)
 );
 
 -- 从旧版本升级上来的表，把这些列补上
@@ -81,8 +79,6 @@ alter table public.submissions drop constraint if exists submissions_grade_len;
 alter table public.submissions add constraint submissions_grade_len
   check (char_length(grade) <= 20);
 alter table public.submissions drop constraint if exists submissions_feedback_len;
-alter table public.submissions add constraint submissions_feedback_len
-  check (char_length(feedback) <= 4000);
 alter table public.submissions drop constraint if exists submissions_feedback_attachments_array;
 alter table public.submissions add constraint submissions_feedback_attachments_array
   check (jsonb_typeof(feedback_attachments) = 'array' and jsonb_array_length(feedback_attachments) <= 6);
