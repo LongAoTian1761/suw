@@ -16,6 +16,7 @@
   var TABLE = SB.table || "submissions";
   var BUCKET = SB.bucket || "answer-uploads";
   var SESSION_KEY = "oem-admin-session-v1";
+  var WITHDRAWN_FEEDBACK = "<!-- teacher-feedback:withdrawn -->\n";
 
   var COLS =
     "id,created_at,updated_at,exercise,author,author_note,title,body,tags," +
@@ -451,12 +452,12 @@
       '<input type="file" id="g-pdf-files" accept="application/pdf,.pdf" multiple hidden>' +
       '</span></div>' +
       '<textarea id="g-feedback" maxlength="4000" placeholder="例如：第一步的符号约定要写清楚；结论正确。">' +
-      OEM.esc(r.feedback || "") + "</textarea>" +
+      OEM.esc(String(r.feedback || "").replace(/^<!-- teacher-feedback:withdrawn -->\n/, "")) + "</textarea>" +
       '<div class="admin-feedback-files" id="g-feedback-files"></div>' +
       '<div class="admin-actions">' +
       '<button type="button" class="btn btn--primary btn--sm" id="g-save">保存</button>' +
-      '<button type="button" class="btn btn--outline btn--sm" id="g-hide">撤下这条</button>' +
-      '<button type="button" class="btn btn--quiet btn--sm" id="g-delete">删除</button>' +
+      '<button type="button" class="btn btn--outline btn--sm" id="g-hide">撤回批语</button>' +
+      '<button type="button" class="btn btn--quiet btn--sm" id="g-delete">删除批语</button>' +
       '<span class="admin-msg" id="g-msg"></span></div></div>';
 
     OEM.typeset();
@@ -537,7 +538,6 @@
           grade: grade,
           feedback: feedback,
           feedback_attachments: feedbackFiles,
-          status: document.getElementById("g-status").value,
           graded_at: grade || feedback || feedbackFiles.length ? new Date().toISOString() : null,
         });
       })
@@ -547,18 +547,26 @@
 
     document.getElementById("g-hide").addEventListener("click", function () {
       /* 不用 window.confirm：内置浏览器会把原生弹窗吞掉，点了没反应 */
-      if (!twice(this, "确定撤下？")) return;
+      if (!twice(this, "确定撤回批语？")) return;
       note("处理中…");
-      save(r.id, { status: "rejected" })
-        .then(function () { note("已撤下。", "ok"); })
+      save(r.id, {
+        feedback: WITHDRAWN_FEEDBACK + document.getElementById("g-feedback").value,
+        feedback_attachments: feedbackFiles,
+      })
+        .then(function () { note("批语已撤回，点击保存可重新发布。", "ok"); })
         .catch(function (e) { note(e.message, "warn"); });
     });
 
     document.getElementById("g-delete").addEventListener("click", function () {
-      if (!twice(this, "确定彻底删除？")) return;
+      if (!twice(this, "确定删除批语？")) return;
       note("删除中…");
-      remove(r.id)
-        .then(function () { note("已删除。", "ok"); })
+      save(r.id, { feedback: "", feedback_attachments: [] })
+        .then(function () {
+          feedbackFiles = []; pendingFeedbackFiles = [];
+          document.getElementById("g-feedback").value = "";
+          renderFeedbackFiles();
+          note("批语已删除。", "ok");
+        })
         .catch(function (e) { note(e.message, "warn"); });
     });
   }

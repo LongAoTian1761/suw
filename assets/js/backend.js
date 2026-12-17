@@ -469,8 +469,9 @@
       tags: Array.isArray(r.tags) ? r.tags : [],
       body: r.body || "",
       attachments: Array.isArray(r.attachments) ? r.attachments : [],
-      feedback: r.feedback || "",
-      feedbackAttachments: Array.isArray(r.feedback_attachments) ? r.feedback_attachments : [],
+      feedback: String(r.feedback || "").indexOf("<!-- teacher-feedback:withdrawn -->") === 0 ? "" : r.feedback || "",
+      feedbackAttachments: String(r.feedback || "").indexOf("<!-- teacher-feedback:withdrawn -->") === 0 ? [] :
+        (Array.isArray(r.feedback_attachments) ? r.feedback_attachments : []),
       revision: Number(r.revision) || 1,
     };
   }
