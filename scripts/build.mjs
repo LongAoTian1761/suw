@@ -627,7 +627,6 @@ const adminBody = `  <div class="page-head">
     <div class="page-head__inner">
       <p class="breadcrumb"><a href="index.html">首页</a><span aria-hidden="true">/</span>老师批改</p>
       <h1>老师批改</h1>
-      <p class="page-head__meta">用课程邮箱登录后，可以查看全部同学答案，填写等级和批语，也可以把不合适的作业撤下来。批语会公开显示在学生答案下面，等级只有作者本人看得到。</p>
     </div>
   </div>
   <div class="wrap">
