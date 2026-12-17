@@ -298,7 +298,9 @@
   }
 
   function uploadFeedbackFile(id, file) {
-    var safe = String(file.name || "file").replace(/[^0-9A-Za-z._\u4e00-\u9fff-]+/g, "-");
+    // Storage object keys must be ASCII; keep the original name in metadata only.
+    var extension = /\.(png|jpe?g|gif|webp|bmp|avif|svg|pdf)$/i.exec(file.name || "");
+    var safe = "attachment" + (extension ? "." + extension[1].toLowerCase() : "");
     var path = "teacher-feedback/" + id + "/" + Date.now() + "-" +
       Math.random().toString(36).slice(2, 8) + "-" + safe;
     return ensureFresh().then(function (s) {
