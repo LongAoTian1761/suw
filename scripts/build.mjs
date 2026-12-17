@@ -693,7 +693,7 @@ fs.writeFileSync(
   let html = fs.readFileSync(p, "utf8");
   html = html.replace(
     '<script src="./assets/js/site.js?v=20261128-diagnostics"></script>',
-    '<script src="./assets/js/site.js?v=20261128-diagnostics"></script>\n<script src="./assets/js/admin.js?v=20261217-ascii-uploads"></script>',
+    '<script src="./assets/js/site.js?v=20261128-diagnostics"></script>\n<script src="./assets/js/admin.js?v=20261217-jsonb-feedback"></script>',
   );
   fs.writeFileSync(p, html);
 }

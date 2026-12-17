@@ -281,10 +281,15 @@
             throw new Error("保存未生效：数据库拒绝修改“" + field + "”字段。");
           }
         });
-        if (Object.prototype.hasOwnProperty.call(patch, "feedback_attachments") &&
-            JSON.stringify(saved[0].feedback_attachments || []) !==
-              JSON.stringify(patch.feedback_attachments || [])) {
-          throw new Error("保存未生效：数据库拒绝修改批语附件。");
+        if (Object.prototype.hasOwnProperty.call(patch, "feedback_attachments")) {
+          // jsonb reorders object keys; compare values rather than serialized key order.
+          var actualFiles = saved[0].feedback_attachments || [];
+          var expectedFiles = patch.feedback_attachments || [];
+          if (actualFiles.length !== expectedFiles.length || expectedFiles.some(function (file, i) {
+            return !actualFiles[i] || Object.keys(file).some(function (key) {
+              return actualFiles[i][key] !== file[key];
+            });
+          })) throw new Error("保存未生效：数据库拒绝修改批语附件。");
         }
         return load().then(function () { return saved[0]; });
       });
