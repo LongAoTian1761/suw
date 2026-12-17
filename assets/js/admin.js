@@ -554,7 +554,10 @@
           graded_at: grade || feedback || feedbackFiles.length ? new Date().toISOString() : null,
         });
       })
-        .then(function () { note("已保存。", "ok"); })
+        .then(function () {
+          renderFeedbackFiles();
+          note("已保存。", "ok");
+        })
         .catch(function (e) { note(e.message, "warn"); });
     });
 
