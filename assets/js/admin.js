@@ -376,11 +376,18 @@
 
   /* -------------------------------------------------------------- 视图 */
 
+  function isGraded(r) {
+    var draft = r.feedbackDraft;
+    return !!(r.graded_at || r.grade || r.feedback ||
+      (r.feedback_attachments || []).length ||
+      (draft && (draft.body.trim() || (draft.attachments || []).length)));
+  }
+
   function filtered() {
     var q = (els["admin-search"] && els["admin-search"].value || "").trim().toLowerCase();
     var st = els["admin-status"] && els["admin-status"].value || "";
     return rows.filter(function (r) {
-      if (st && r.status !== st) return false;
+      if (st === "graded" ? !isGraded(r) : st && r.status !== st) return false;
       if (!q) return true;
       return (
         r.exercise + " " + r.author + " " + (r.author_note || "") + " " +
@@ -396,7 +403,7 @@
     var list = filtered().slice().sort(function (a, b) {
       var rank = function (r) {
         if (r.status === "pending") return 0;
-        if (!r.grade && !r.feedback) return 1;
+        if (!isGraded(r)) return 1;
         return 2;
       };
       var d = rank(a) - rank(b);
@@ -416,7 +423,7 @@
     }
     els["admin-list"].innerHTML = list
       .map(function (r) {
-        var graded = r.grade || r.feedback ? " · 已批" : "";
+        var graded = isGraded(r) ? " · 已批" : "";
         return (
           '<button type="button" class="admin-item" data-id="' + OEM.escAttr(r.id) + '"' +
           (current && current.id === r.id ? ' aria-selected="true"' : "") + ">" +

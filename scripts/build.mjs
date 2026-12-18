@@ -652,6 +652,7 @@ const adminBody = `  <div class="page-head">
           <span class="admin-msg" id="admin-who"></span>
           <select id="admin-status" aria-label="按状态筛选">
             <option value="">全部状态</option>
+            <option value="graded">已批改</option>
             <option value="pending">待审核</option>
             <option value="verified">已发布</option>
             <option value="peer">同学解答</option>
@@ -692,7 +693,7 @@ fs.writeFileSync(
   let html = fs.readFileSync(p, "utf8");
   html = html.replace(
     '<script src="./assets/js/site.js?v=20261128-diagnostics"></script>',
-    '<script src="./assets/js/site.js?v=20261128-diagnostics"></script>\n<script src="./assets/js/admin.js?v=20261217-feedback-drafts"></script>',
+    '<script src="./assets/js/site.js?v=20261128-diagnostics"></script>\n<script src="./assets/js/admin.js?v=20261218-graded-filter"></script>',
   );
   fs.writeFileSync(p, html);
 }
